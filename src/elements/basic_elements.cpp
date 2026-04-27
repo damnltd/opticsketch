@@ -60,9 +60,11 @@ std::unique_ptr<Element> createLens(const std::string& id) {
     elem->boundsMax = glm::vec3(0.55f, 0.55f, 0.12f);
     elem->optics.opticalType = OpticalType::Lens;
     elem->optics.ior = 1.5168f;  // BK7
-    elem->optics.focalLength = 50.0f;
     elem->optics.curvatureR1 = 100.0f;
     elem->optics.curvatureR2 = -100.0f;
+    // Derived from lensmaker's equation: 1/f = (n-1)(1/R1 - 1/R2) with the values above.
+    elem->optics.focalLength = 1.0f / ((elem->optics.ior - 1.0f) *
+        (1.0f / elem->optics.curvatureR1 - 1.0f / elem->optics.curvatureR2));
     elem->optics.cauchyB = 4.2e-15f; // BK7 dispersion
     elem->material.transparency = 0.7f;
     elem->material.fresnelIOR = 1.5168f;

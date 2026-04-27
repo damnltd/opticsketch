@@ -295,7 +295,35 @@ int main() {
     style.AntiAliasedLines = true;
     style.AntiAliasedFill = true;
     style.AntiAliasedLinesUseTex = true; // Use texture-based anti-aliasing for lines
-    
+
+    // Helper: frame the camera on all visible scene contents (or reset if scene is empty).
+    // Called after every camera-mode switch so the user is never left looking at empty space.
+    auto frameSceneOrReset = [&]() {
+        glm::vec3 sceneMin(FLT_MAX), sceneMax(-FLT_MAX);
+        bool hasObjects = false;
+        for (const auto& elem : scene.getElements()) {
+            if (!elem->visible) continue;
+            glm::vec3 wMin, wMax;
+            elem->getWorldBounds(wMin, wMax);
+            sceneMin = glm::min(sceneMin, wMin);
+            sceneMax = glm::max(sceneMax, wMax);
+            hasObjects = true;
+        }
+        for (const auto& beam : scene.getBeams()) {
+            if (!beam->visible) continue;
+            sceneMin = glm::min(sceneMin, glm::min(beam->start, beam->end));
+            sceneMax = glm::max(sceneMax, glm::max(beam->start, beam->end));
+            hasObjects = true;
+        }
+        if (hasObjects) {
+            glm::vec3 center = (sceneMin + sceneMax) * 0.5f;
+            float radius = glm::length(sceneMax - sceneMin) * 0.5f;
+            viewport.getCamera().frameOn(center, radius);
+        } else {
+            viewport.getCamera().resetView();
+        }
+    };
+
     // Main loop
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -906,12 +934,15 @@ int main() {
             if (ImGui::BeginMenu("View")) {
                 if (ImGui::MenuItem("2D Top-Down", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::TopDown2D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::TopDown2D);
+                    frameSceneOrReset();
                 }
                 if (ImGui::MenuItem("3D Orthographic", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::Orthographic3D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::Orthographic3D);
+                    frameSceneOrReset();
                 }
                 if (ImGui::MenuItem("3D Perspective", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::Perspective3D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::Perspective3D);
+                    frameSceneOrReset();
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Reset View", shortcutMgr.getDisplayString("view.reset").c_str())) {
@@ -1167,6 +1198,7 @@ int main() {
         int currentMode = static_cast<int>(viewport.getCamera().mode);
         if (ImGui::Combo("Mode", &currentMode, modes, 3)) {
             viewport.getCamera().setMode(static_cast<opticsketch::CameraMode>(currentMode));
+            frameSceneOrReset();
         }
         
         ImGui::SameLine();
@@ -1217,6 +1249,8 @@ int main() {
             double mouseY = static_cast<double>(io.MousePos.y);
             bool ctrlPressed = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
                               glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+            // Either Ctrl or Alt counts as the "camera modifier" — Alt matches Maya/Blender muscle memory.
+            bool noCameraModifier = !ctrlPressed && !app.input.altPressed;
             bool inViewport = (viewportX >= 0 && viewportX < viewportSize.x && viewportY >= 0 && viewportY < viewportSize.y);
             static ManipulatorDragState manipDrag;
             static BeamSnapResult lastBeamSnap;
@@ -1352,7 +1386,7 @@ int main() {
                 }
             }
             
-            if (currentTool == opticsketch::ToolMode::DrawBeam && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::DrawBeam && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 
@@ -1405,7 +1439,7 @@ int main() {
             }
             
             // Annotation placement: click in PlaceAnnotation mode to drop annotation on Y=0
-            if (currentTool == opticsketch::ToolMode::PlaceAnnotation && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::PlaceAnnotation && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 float t = -ray.origin.y / ray.direction.y;
@@ -1438,7 +1472,7 @@ int main() {
                 }
             }
 
-            if (currentTool == opticsketch::ToolMode::Measure && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::Measure && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 float t = -ray.origin.y / ray.direction.y;
@@ -1478,7 +1512,7 @@ int main() {
                 measureStartPlaced = false;
             }
 
-            if (!ctrlPressed && clickStartedInViewport && !app.input.isDraggingCamera && currentTool != opticsketch::ToolMode::DrawBeam && currentTool != opticsketch::ToolMode::PlaceAnnotation && currentTool != opticsketch::ToolMode::Measure) {
+            if (noCameraModifier && clickStartedInViewport && !app.input.isDraggingCamera && currentTool != opticsketch::ToolMode::DrawBeam && currentTool != opticsketch::ToolMode::PlaceAnnotation && currentTool != opticsketch::ToolMode::Measure) {
                 int hoveredHandle = -1;
                 if (hasSelectedElements && currentTool != opticsketch::ToolMode::Select) {
                     opticsketch::GizmoType gType = (currentTool == opticsketch::ToolMode::Move) ? opticsketch::GizmoType::Move :
@@ -1596,7 +1630,44 @@ int main() {
                         annDrag.id = clickedAnn->id;
                         annDrag.initPos = clickedAnn->position;
                     } else if (currentTool == opticsketch::ToolMode::Select) {
-                        // Start selection box in Select tool
+                        // Immediate click-select on press (matches Maya/Blender/Unity).
+                        // The selection-box flag is also armed; if the user then drags past the
+                        // threshold, the release handler treats it as a box-select instead.
+                        opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
+                            viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
+                        float closestT = std::numeric_limits<float>::max();
+                        opticsketch::Element* closestElement = nullptr;
+                        for (const auto& elem : scene.getElements()) {
+                            if (!elem->visible) continue;
+                            glm::mat4 transform = elem->transform.getMatrix();
+                            float t;
+                            if (opticsketch::Raycast::intersectElement(ray, elem.get(), transform, t)) {
+                                if (t > 0.0f && t < closestT) {
+                                    closestT = t;
+                                    closestElement = elem.get();
+                                }
+                            }
+                        }
+                        opticsketch::Beam* closestBeam = nullptr;
+                        float beamPickThreshold = 0.3f;
+                        float bestBeamDist = beamPickThreshold * beamPickThreshold;
+                        for (const auto& beam : scene.getBeams()) {
+                            if (!beam->visible) continue;
+                            float tRay, tSeg;
+                            float sqDist = opticsketch::Raycast::rayToSegmentSqDist(ray, beam->start, beam->end, tRay, tSeg);
+                            if (sqDist < bestBeamDist && tRay > 0.0f) {
+                                bestBeamDist = sqDist;
+                                closestBeam = beam.get();
+                            }
+                        }
+                        if (shiftPressed) {
+                            if (closestElement) scene.toggleSelect(closestElement->id);
+                            else if (closestBeam) scene.toggleSelect(closestBeam->id);
+                        } else {
+                            if (closestElement) scene.selectElement(closestElement->id);
+                            else if (closestBeam) scene.selectBeam(closestBeam->id);
+                            else scene.deselectAll();
+                        }
                         if (!selectionBoxActive && inViewport) {
                             selectionBoxStartX = viewportX;
                             selectionBoxStartY = viewportY;
@@ -1711,56 +1782,9 @@ int main() {
                         bool overlaps = (rminX <= ar.rmaxX && rmaxX >= ar.rminX && rminY <= ar.rmaxY && rmaxY >= ar.rminY);
                         if (overlaps) scene.selectAnnotation(ar.id, true);
                     }
-                } else {
-                    // Single click in Select mode — check annotations first, then 3D raycast
-                    opticsketch::Annotation* clickedAnnSel = nullptr;
-                    for (const auto& ar : annScreenRects) {
-                        if (selectionBoxStartX >= ar.rminX && selectionBoxStartX <= ar.rmaxX &&
-                            selectionBoxStartY >= ar.rminY && selectionBoxStartY <= ar.rmaxY) {
-                            clickedAnnSel = scene.getAnnotation(ar.id);
-                            break;
-                        }
-                    }
-                    if (clickedAnnSel) {
-                        if (shiftPressed) scene.toggleSelect(clickedAnnSel->id);
-                        else scene.selectAnnotation(clickedAnnSel->id);
-                    } else {
-                        opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(cam, selectionBoxStartX, selectionBoxStartY, vpWidth, vpHeight);
-                        float closestT = std::numeric_limits<float>::max();
-                        opticsketch::Element* closestElement = nullptr;
-                        for (const auto& elem : scene.getElements()) {
-                            if (!elem->visible) continue;
-                            glm::mat4 transform = elem->transform.getMatrix();
-                            float t;
-                            if (opticsketch::Raycast::intersectElement(ray, elem.get(), transform, t)) {
-                                if (t > 0.0f && t < closestT) {
-                                    closestT = t;
-                                    closestElement = elem.get();
-                                }
-                            }
-                        }
-                        opticsketch::Beam* closestBeam = nullptr;
-                        float beamPickThreshold = 0.3f;
-                        float bestBeamDist = beamPickThreshold * beamPickThreshold;
-                        for (const auto& beam : scene.getBeams()) {
-                            if (!beam->visible) continue;
-                            float tRay, tSeg;
-                            float sqDist = opticsketch::Raycast::rayToSegmentSqDist(ray, beam->start, beam->end, tRay, tSeg);
-                            if (sqDist < bestBeamDist && tRay > 0.0f) {
-                                bestBeamDist = sqDist;
-                                closestBeam = beam.get();
-                            }
-                        }
-                        if (shiftPressed) {
-                            if (closestElement) scene.toggleSelect(closestElement->id);
-                            else if (closestBeam) scene.toggleSelect(closestBeam->id);
-                        } else {
-                            if (closestElement) scene.selectElement(closestElement->id);
-                            else if (closestBeam) scene.selectBeam(closestBeam->id);
-                            else scene.deselectAll();
-                        }
-                    }
                 }
+                // Small-drag release (i.e. an actual click): selection was already applied
+                // on mouse-down — nothing to do here. Just clear the box flag.
                 selectionBoxActive = false;
             }
             // Apply manipulator drag with current-frame viewport coords (multi-select aware)
@@ -2282,7 +2306,9 @@ int main() {
                 }
             }
 
-            bool shouldDrag = isViewportHovered && ctrlPressed && !manipDrag.active &&
+            // Camera modifier: Ctrl (existing) or Alt (Maya/Blender convention).
+            bool cameraModifier = ctrlPressed || app.input.altPressed;
+            bool shouldDrag = isViewportHovered && cameraModifier && !manipDrag.active &&
                              (app.input.leftMouseDown || app.input.middleMouseDown || app.input.rightMouseDown);
             
             // Start drag: capture initial position

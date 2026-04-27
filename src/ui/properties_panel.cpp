@@ -155,32 +155,54 @@ void PropertiesPanel::render(Scene* scene) {
                 elem->optics.opticalType = static_cast<OpticalType>(otIdx);
             }
 
-            ImGui::DragFloat("IOR##optics", &elem->optics.ior, 0.01f, 1.0f, 3.0f, "%.4f");
-            ImGui::SliderFloat("Reflectivity##optics", &elem->optics.reflectivity, 0.0f, 1.0f, "%.3f");
-            ImGui::SliderFloat("Transmissivity##optics", &elem->optics.transmissivity, 0.0f, 1.0f, "%.3f");
+            // Show common fields only for the optical types where they're physically meaningful.
+            const OpticalType ot = elem->optics.opticalType;
+            const bool showIOR =
+                ot == OpticalType::Lens ||
+                ot == OpticalType::Prism;
+            const bool showReflectivity =
+                ot == OpticalType::Mirror ||
+                ot == OpticalType::Splitter;
+            const bool showTransmissivity =
+                ot == OpticalType::Lens ||
+                ot == OpticalType::Splitter ||
+                ot == OpticalType::Prism ||
+                ot == OpticalType::Filter ||
+                ot == OpticalType::FiberCoupler;
+
+            if (showIOR)
+                ImGui::DragFloat("IOR##optics", &elem->optics.ior, 0.01f, 1.0f, 3.0f, "%.4f");
+            if (showReflectivity)
+                ImGui::SliderFloat("Reflectivity##optics", &elem->optics.reflectivity, 0.0f, 1.0f, "%.3f");
+            if (showTransmissivity)
+                ImGui::SliderFloat("Transmissivity##optics", &elem->optics.transmissivity, 0.0f, 1.0f, "%.3f");
 
             if (elem->optics.opticalType == OpticalType::Lens) {
-                ImGui::DragFloat("Focal Length (mm)##optics", &elem->optics.focalLength, 0.5f, 1.0f, 10000.0f, "%.1f");
                 ImGui::DragFloat("Curvature R1 (mm)##optics", &elem->optics.curvatureR1, 1.0f, -10000.0f, 10000.0f, "%.1f");
                 ImGui::DragFloat("Curvature R2 (mm)##optics", &elem->optics.curvatureR2, 1.0f, -10000.0f, 10000.0f, "%.1f");
-                ImGui::Spacing();
-                // Lensmaker's equation: 1/f = (n-1) * (1/R1 - 1/R2)
+                // Surfaced from the Material block so users don't have to hunt for them.
+                ImGui::ColorEdit3("Tint##lens", &elem->optics.filterColor.x);
+                ImGui::SliderFloat("Transparency##lens", &elem->material.transparency, 0.0f, 1.0f, "%.2f");
+                // Lensmaker's equation: 1/f = (n-1) * (1/R1 - 1/R2). Focal length is derived
+                // every frame so edits to IOR or curvatures propagate to the ray tracer.
                 float n = elem->optics.ior;
                 float r1 = elem->optics.curvatureR1;
                 float r2 = elem->optics.curvatureR2;
                 if (std::abs(r1) > 0.01f && std::abs(r2) > 0.01f) {
                     float invF = (n - 1.0f) * (1.0f / r1 - 1.0f / r2);
                     if (std::abs(invF) > 1e-8f) {
-                        float fComputed = 1.0f / invF;
-                        ImGui::Text("Computed f: %.2f mm", fComputed);
+                        elem->optics.focalLength = 1.0f / invF;
+                        ImGui::Text("Focal Length: %.2f mm (from n, R1, R2)", elem->optics.focalLength);
                     } else {
-                        ImGui::Text("Computed f: infinity");
+                        ImGui::Text("Focal Length: infinity (parallel surfaces)");
                     }
                 }
+                ImGui::Spacing();
             }
 
             if (elem->optics.opticalType == OpticalType::Filter) {
                 ImGui::ColorEdit3("Filter Color##optics", &elem->optics.filterColor.x);
+                ImGui::SliderFloat("Transparency##filter", &elem->material.transparency, 0.0f, 1.0f, "%.2f");
             }
 
             if (elem->optics.opticalType == OpticalType::Aperture) {
