@@ -1,0 +1,52 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+
+# CMake generator junk anywhere in the tree
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+*.cmake
+!CMakeLists.txt
+
+# Compiler / linker artifacts
+*.obj
+*.o
+*.a
+*.lib
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.dll
+*.so
+*.dylib
+
+# Visual Studio / VSCode / JetBrains
+.vs/
+.vscode/
+.idea/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+
+# Auto-fetched at CMake configure time (see CMakeLists.txt file(DOWNLOAD)).
+# If you ever want to vendor this for offline builds, remove the line and commit it.
+assets/fonts/lucide.ttf
+
+# Per-user runtime state (regenerated on launch)
+imgui.ini
+opticsketch_keys.ini
+
+# Claude Code local settings (per-developer)
+.claude/
+
+# Editor / OS detritus
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
