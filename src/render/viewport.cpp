@@ -933,6 +933,35 @@ static std::vector<float> generateBoxWireframe(float w, float h, float d) {
     };
 }
 
+// Cube beam-splitter wireframe: a box plus the internal 45° diagonal that hints
+// at the reflective coating, plus a small directional arrow on the input face
+// (-Z) so users can see which side light enters from.
+static std::vector<float> generateBeamSplitterWireframe(float w, float h, float d) {
+    float hw = w * 0.5f, hh = h * 0.5f, hd = d * 0.5f;
+    auto box = generateBoxWireframe(w, h, d);
+    // Diagonal coating in the XZ plane (front-left to back-right): two triangle
+    // edges drawn at +Y and -Y caps to make the slab visible from any angle.
+    box.insert(box.end(), {
+        -hw,  hh, -hd,   hw,  hh,  hd,   // top diagonal
+        -hw, -hh, -hd,   hw, -hh,  hd,   // bottom diagonal
+        // Vertical edges connecting the two diagonals (so the slab reads as a plane)
+        -hw, -hh, -hd,  -hw,  hh, -hd,
+         hw, -hh,  hd,   hw,  hh,  hd,
+    });
+    // Arrow on the input face (-Z), centered, pointing into the cube.
+    // Shaft + two arrowhead lines.
+    float a = hw * 0.35f;        // arrow half-length
+    float ah = hw * 0.12f;       // arrowhead size
+    float zIn = -hd - 0.02f;     // sit slightly outside the front face
+    float zHead = -hd + ah;      // arrowhead tip lands just inside the front face
+    box.insert(box.end(), {
+        0.0f, 0.0f, zIn,        0.0f, 0.0f, zHead,    // shaft
+         ah, 0.0f, zHead - ah,  0.0f, 0.0f, zHead,    // arrowhead +X
+        -ah, 0.0f, zHead - ah,  0.0f, 0.0f, zHead,    // arrowhead -X
+    });
+    return box;
+}
+
 // --- Annular ring (for Aperture) ---
 static std::vector<float> generateAnnularRingSolid(float outerR, float innerR, float height, int segments) {
     std::vector<float> v;
@@ -1446,7 +1475,7 @@ void Viewport::initPrototypeGeometry() {
     prototypeWireframe[(int)ElementType::Laser]        = createCachedMesh(wireframeLinesToVertices(generateLaserWireframe()));
     prototypeWireframe[(int)ElementType::Mirror]       = createCachedMesh(wireframeLinesToVertices(generateMirrorDiscWireframe(0.5f, 0.05f, 0.08f, 24)));
     prototypeWireframe[(int)ElementType::Lens]         = createCachedMesh(wireframeLinesToVertices(generateBiconvexLensWireframe(0.5f, 0.22f, 0.03f, 24)));
-    prototypeWireframe[(int)ElementType::BeamSplitter] = createCachedMesh(wireframeLinesToVertices(generateBoxWireframe(0.8f, 0.8f, 0.8f)));
+    prototypeWireframe[(int)ElementType::BeamSplitter] = createCachedMesh(wireframeLinesToVertices(generateBeamSplitterWireframe(0.8f, 0.8f, 0.8f)));
     prototypeWireframe[(int)ElementType::Detector]     = createCachedMesh(wireframeLinesToVertices(generateDetectorWireframe()));
     prototypeWireframe[(int)ElementType::Filter]       = createCachedMesh(wireframeLinesToVertices(generateCylinderWireframe(0.5f, 0.05f, 24)));
     prototypeWireframe[(int)ElementType::Aperture]     = createCachedMesh(wireframeLinesToVertices(generateAnnularRingWireframe(0.5f, 0.15f, 0.06f, 24)));

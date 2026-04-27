@@ -11,6 +11,9 @@
 #include <glm/gtc/quaternion.hpp>
 #include <tinyfiledialogs.h>
 #include <filesystem>
+#include <fstream>
+#include <chrono>
+#include "stb_image.h"
 #include "ui/theme.h"
 #include "ui/library_panel.h"
 #include "ui/toolbox_panel.h"
@@ -34,6 +37,7 @@
 #include "optics/ray_tracer.h"
 #include "ui/style_editor_panel.h"
 #include "ui/shortcuts_panel.h"
+#include "ui/preferences_panel.h"
 #include "ui/template_panel.h"
 #include "ui/animation_export_panel.h"
 #include "templates/templates.h"
@@ -240,6 +244,7 @@ int main() {
     opticsketch::PropertiesPanel propertiesPanel;
     opticsketch::StyleEditorPanel styleEditorPanel;
     opticsketch::ShortcutsPanel shortcutsPanel;
+    opticsketch::PreferencesPanel preferencesPanel;
     opticsketch::TemplatePanel templatePanel;
     opticsketch::AnimationExportPanel animExportPanel;
 
@@ -279,6 +284,40 @@ int main() {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;    // Enable docking
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;  // Multi-viewport (optional)
 
+    // First-run default docking layout. ImGui auto-loads imgui.ini on the first
+    // frame; if the user has no imgui.ini yet, write our curated default so the
+    // panels start docked instead of floating in a confusing pile.
+    {
+        namespace fs = std::filesystem;
+        if (!fs::exists("imgui.ini")) {
+            static const char* kDefaultImguiIni =
+                "[Window][WindowOverViewport_11111111]\n"
+                "Pos=0,21\nSize=1600,879\nCollapsed=0\n\n"
+                "[Window][Element Library]\n"
+                "Pos=0,666\nSize=1600,234\nCollapsed=0\nDockId=0x00000008,0\n\n"
+                "[Window][Toolbox]\n"
+                "Pos=0,21\nSize=1600,155\nCollapsed=0\nDockId=0x00000005,0\n\n"
+                "[Window][Outliner]\n"
+                "Pos=0,178\nSize=199,486\nCollapsed=0\nDockId=0x00000003,0\n\n"
+                "[Window][Properties]\n"
+                "Pos=1264,178\nSize=336,486\nCollapsed=0\nDockId=0x00000002,0\n\n"
+                "[Window][3D Viewport]\n"
+                "Pos=201,178\nSize=1061,486\nCollapsed=0\nDockId=0x00000001,0\n\n"
+                "[Docking][Data]\n"
+                "DockSpace         ID=0x08BD597D Window=0x1BBC0F80 Pos=49,104 Size=1600,879 Split=Y Selected=0xA7B63EB9\n"
+                "  DockNode        ID=0x00000007 Parent=0x08BD597D SizeRef=1920,800 Split=Y\n"
+                "    DockNode      ID=0x00000005 Parent=0x00000007 SizeRef=1920,155 Selected=0xB03B8DB7\n"
+                "    DockNode      ID=0x00000006 Parent=0x00000007 SizeRef=1920,643 Split=X\n"
+                "      DockNode    ID=0x00000003 Parent=0x00000006 SizeRef=199,1036 Selected=0x66BFF854\n"
+                "      DockNode    ID=0x00000004 Parent=0x00000006 SizeRef=1719,1036 Split=X\n"
+                "        DockNode  ID=0x00000001 Parent=0x00000004 SizeRef=1582,1036 CentralNode=1 Selected=0xA7B63EB9\n"
+                "        DockNode  ID=0x00000002 Parent=0x00000004 SizeRef=336,1036 Selected=0x8C72BEA8\n"
+                "  DockNode        ID=0x00000008 Parent=0x08BD597D SizeRef=1920,234 Selected=0xF243829C\n";
+            std::ofstream out("imgui.ini");
+            if (out) out << kDefaultImguiIni;
+        }
+    }
+
     // Setup Platform/Renderer backends — installs ImGui callbacks that chain to ours
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -295,7 +334,146 @@ int main() {
     style.AntiAliasedLines = true;
     style.AntiAliasedFill = true;
     style.AntiAliasedLinesUseTex = true; // Use texture-based anti-aliasing for lines
-    
+
+    // Helper: frame the camera on all visible scene contents (or reset if scene is empty).
+    // Called after every camera-mode switch so the user is never left looking at empty space.
+    auto frameSceneOrReset = [&]() {
+        glm::vec3 sceneMin(FLT_MAX), sceneMax(-FLT_MAX);
+        bool hasObjects = false;
+        for (const auto& elem : scene.getElements()) {
+            if (!elem->visible) continue;
+            glm::vec3 wMin, wMax;
+            elem->getWorldBounds(wMin, wMax);
+            sceneMin = glm::min(sceneMin, wMin);
+            sceneMax = glm::max(sceneMax, wMax);
+            hasObjects = true;
+        }
+        for (const auto& beam : scene.getBeams()) {
+            if (!beam->visible) continue;
+            sceneMin = glm::min(sceneMin, glm::min(beam->start, beam->end));
+            sceneMax = glm::max(sceneMax, glm::max(beam->start, beam->end));
+            hasObjects = true;
+        }
+        if (hasObjects) {
+            glm::vec3 center = (sceneMin + sceneMax) * 0.5f;
+            float radius = glm::length(sceneMax - sceneMin) * 0.5f;
+            viewport.getCamera().frameOn(center, radius);
+        } else {
+            viewport.getCamera().resetView();
+        }
+    };
+
+    // ---- Splash screen ----
+    // Show OpticSplash.png for ~2.5s before entering the main loop. Click or
+    // press any key to dismiss early. Falls through silently if the image
+    // can't be found, so an offline build still launches.
+    {
+        const char* splashPaths[] = {
+            "assets/OpticSplash.png",
+            "../assets/OpticSplash.png",
+            "../../assets/OpticSplash.png",
+            nullptr,
+        };
+        int splashW = 0, splashH = 0, splashChannels = 0;
+        unsigned char* splashPixels = nullptr;
+        for (int i = 0; splashPaths[i] && !splashPixels; ++i) {
+            splashPixels = stbi_load(splashPaths[i], &splashW, &splashH, &splashChannels, 4);
+        }
+        if (splashPixels) {
+            GLuint splashTex = 0;
+            glGenTextures(1, &splashTex);
+            glBindTexture(GL_TEXTURE_2D, splashTex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, splashW, splashH, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, splashPixels);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            stbi_image_free(splashPixels);
+
+            const auto splashStart = std::chrono::steady_clock::now();
+            const auto splashDuration = std::chrono::milliseconds(2500);
+            bool dismissed = false;
+
+            while (!glfwWindowShouldClose(window) && !dismissed) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now - splashStart >= splashDuration) break;
+
+                glfwPollEvents();
+
+                ImGui_ImplOpenGL3_NewFrame();
+                ImGui_ImplGlfw_NewFrame();
+                ImGui::NewFrame();
+
+                int fbW = 0, fbH = 0;
+                glfwGetFramebufferSize(window, &fbW, &fbH);
+
+                // Click or any key dismisses the splash.
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                    ImGui::IsAnyMouseDown() ||
+                    ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                    ImGui::IsKeyPressed(ImGuiKey_Space) ||
+                    ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+                    dismissed = true;
+                }
+
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2((float)fbW, (float)fbH));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(8, 10, 14, 255));
+                ImGui::Begin("##splash", nullptr,
+                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                    ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
+                    ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
+
+                // Letterbox-fit the image into the window while preserving aspect.
+                const float imgAspect = (splashH > 0) ? (float)splashW / (float)splashH : 1.0f;
+                const float winAspect = (fbH > 0) ? (float)fbW / (float)fbH : 1.0f;
+                float drawW, drawH;
+                if (winAspect > imgAspect) {
+                    drawH = (float)fbH * 0.85f;
+                    drawW = drawH * imgAspect;
+                } else {
+                    drawW = (float)fbW * 0.85f;
+                    drawH = drawW / imgAspect;
+                }
+                ImVec2 cursor((((float)fbW - drawW) * 0.5f), (((float)fbH - drawH) * 0.5f));
+                ImGui::SetCursorPos(cursor);
+                ImGui::Image((ImTextureID)(intptr_t)splashTex, ImVec2(drawW, drawH));
+
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(3);
+
+                ImGui::Render();
+                glViewport(0, 0, fbW, fbH);
+                glClearColor(0.03f, 0.04f, 0.055f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+                // Multi-viewport support — same dance as the main loop.
+                // Required because ImGuiConfigFlags_ViewportsEnable is set;
+                // skipping these calls leaves platform-window state half-built
+                // and segfaults on the first frame's cleanup.
+                if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+                    GLFWwindow* backup = glfwGetCurrentContext();
+                    ImGui::UpdatePlatformWindows();
+                    ImGui::RenderPlatformWindowsDefault();
+                    glfwMakeContextCurrent(backup);
+                }
+
+                glfwSwapBuffers(window);
+            }
+
+            glDeleteTextures(1, &splashTex);
+        }
+    }
+
     // Main loop
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -899,19 +1077,26 @@ int main() {
                         }
                     }
                 }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Preferences...")) {
+                    preferencesPanel.setVisible(true);
+                }
                 ImGui::EndMenu();
             }
-            
+
             // View menu
             if (ImGui::BeginMenu("View")) {
                 if (ImGui::MenuItem("2D Top-Down", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::TopDown2D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::TopDown2D);
+                    frameSceneOrReset();
                 }
                 if (ImGui::MenuItem("3D Orthographic", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::Orthographic3D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::Orthographic3D);
+                    frameSceneOrReset();
                 }
                 if (ImGui::MenuItem("3D Perspective", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::Perspective3D)) {
                     viewport.getCamera().setMode(opticsketch::CameraMode::Perspective3D);
+                    frameSceneOrReset();
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Reset View", shortcutMgr.getDisplayString("view.reset").c_str())) {
@@ -920,6 +1105,23 @@ int main() {
                 ImGui::Separator();
                 ImGui::MenuItem("Show Labels", nullptr, &showViewportLabels);
                 ImGui::MenuItem("Show Grid Scale", nullptr, &showGridScale);
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Background")) {
+                    int bgIdx = (sceneStyle.bgMode == opticsketch::BackgroundMode::Gradient) ? 1 : 0;
+                    const char* bgModes[] = { "Solid", "Gradient" };
+                    if (ImGui::Combo("Mode##bg", &bgIdx, bgModes, 2)) {
+                        sceneStyle.bgMode = (bgIdx == 1) ? opticsketch::BackgroundMode::Gradient
+                                                         : opticsketch::BackgroundMode::Solid;
+                    }
+                    if (sceneStyle.bgMode == opticsketch::BackgroundMode::Solid) {
+                        ImGui::ColorEdit3("Color##bg", &sceneStyle.bgColor.x);
+                    } else {
+                        ImGui::ColorEdit3("Top##bg", &sceneStyle.bgGradientTop.x);
+                        ImGui::ColorEdit3("Bottom##bg", &sceneStyle.bgGradientBottom.x);
+                    }
+                    ImGui::TextDisabled("Full controls in Style Editor.");
+                    ImGui::EndMenu();
+                }
                 ImGui::Separator();
                 if (ImGui::BeginMenu("View Presets")) {
                     const auto& presets = scene.getViewPresets();
@@ -993,6 +1195,9 @@ int main() {
                 }
                 if (ImGui::MenuItem("Templates", nullptr, templatePanel.isVisible())) {
                     templatePanel.setVisible(!templatePanel.isVisible());
+                }
+                if (ImGui::MenuItem("Preferences", nullptr, preferencesPanel.isVisible())) {
+                    preferencesPanel.setVisible(!preferencesPanel.isVisible());
                 }
                 ImGui::EndMenu();
             }
@@ -1146,6 +1351,7 @@ int main() {
 
         // Keyboard shortcuts panel
         shortcutsPanel.render(&shortcutMgr);
+        preferencesPanel.render(&sceneStyle);
 
         // Templates panel
         templatePanel.render(&scene, &undoStack, &projectPath, window);
@@ -1167,6 +1373,7 @@ int main() {
         int currentMode = static_cast<int>(viewport.getCamera().mode);
         if (ImGui::Combo("Mode", &currentMode, modes, 3)) {
             viewport.getCamera().setMode(static_cast<opticsketch::CameraMode>(currentMode));
+            frameSceneOrReset();
         }
         
         ImGui::SameLine();
@@ -1217,6 +1424,8 @@ int main() {
             double mouseY = static_cast<double>(io.MousePos.y);
             bool ctrlPressed = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
                               glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+            // Either Ctrl or Alt counts as the "camera modifier" — Alt matches Maya/Blender muscle memory.
+            bool noCameraModifier = !ctrlPressed && !app.input.altPressed;
             bool inViewport = (viewportX >= 0 && viewportX < viewportSize.x && viewportY >= 0 && viewportY < viewportSize.y);
             static ManipulatorDragState manipDrag;
             static BeamSnapResult lastBeamSnap;
@@ -1352,7 +1561,7 @@ int main() {
                 }
             }
             
-            if (currentTool == opticsketch::ToolMode::DrawBeam && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::DrawBeam && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 
@@ -1405,7 +1614,7 @@ int main() {
             }
             
             // Annotation placement: click in PlaceAnnotation mode to drop annotation on Y=0
-            if (currentTool == opticsketch::ToolMode::PlaceAnnotation && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::PlaceAnnotation && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 float t = -ray.origin.y / ray.direction.y;
@@ -1438,7 +1647,7 @@ int main() {
                 }
             }
 
-            if (currentTool == opticsketch::ToolMode::Measure && clickStartedInViewport && !ctrlPressed && !app.input.isDraggingCamera) {
+            if (currentTool == opticsketch::ToolMode::Measure && clickStartedInViewport && noCameraModifier && !app.input.isDraggingCamera) {
                 opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
                     viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
                 float t = -ray.origin.y / ray.direction.y;
@@ -1478,7 +1687,7 @@ int main() {
                 measureStartPlaced = false;
             }
 
-            if (!ctrlPressed && clickStartedInViewport && !app.input.isDraggingCamera && currentTool != opticsketch::ToolMode::DrawBeam && currentTool != opticsketch::ToolMode::PlaceAnnotation && currentTool != opticsketch::ToolMode::Measure) {
+            if (noCameraModifier && clickStartedInViewport && !app.input.isDraggingCamera && currentTool != opticsketch::ToolMode::DrawBeam && currentTool != opticsketch::ToolMode::PlaceAnnotation && currentTool != opticsketch::ToolMode::Measure) {
                 int hoveredHandle = -1;
                 if (hasSelectedElements && currentTool != opticsketch::ToolMode::Select) {
                     opticsketch::GizmoType gType = (currentTool == opticsketch::ToolMode::Move) ? opticsketch::GizmoType::Move :
@@ -1596,7 +1805,44 @@ int main() {
                         annDrag.id = clickedAnn->id;
                         annDrag.initPos = clickedAnn->position;
                     } else if (currentTool == opticsketch::ToolMode::Select) {
-                        // Start selection box in Select tool
+                        // Immediate click-select on press (matches Maya/Blender/Unity).
+                        // The selection-box flag is also armed; if the user then drags past the
+                        // threshold, the release handler treats it as a box-select instead.
+                        opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(
+                            viewport.getCamera(), viewportX, viewportY, vpWidth, vpHeight);
+                        float closestT = std::numeric_limits<float>::max();
+                        opticsketch::Element* closestElement = nullptr;
+                        for (const auto& elem : scene.getElements()) {
+                            if (!elem->visible) continue;
+                            glm::mat4 transform = elem->transform.getMatrix();
+                            float t;
+                            if (opticsketch::Raycast::intersectElement(ray, elem.get(), transform, t)) {
+                                if (t > 0.0f && t < closestT) {
+                                    closestT = t;
+                                    closestElement = elem.get();
+                                }
+                            }
+                        }
+                        opticsketch::Beam* closestBeam = nullptr;
+                        float beamPickThreshold = 0.3f;
+                        float bestBeamDist = beamPickThreshold * beamPickThreshold;
+                        for (const auto& beam : scene.getBeams()) {
+                            if (!beam->visible) continue;
+                            float tRay, tSeg;
+                            float sqDist = opticsketch::Raycast::rayToSegmentSqDist(ray, beam->start, beam->end, tRay, tSeg);
+                            if (sqDist < bestBeamDist && tRay > 0.0f) {
+                                bestBeamDist = sqDist;
+                                closestBeam = beam.get();
+                            }
+                        }
+                        if (shiftPressed) {
+                            if (closestElement) scene.toggleSelect(closestElement->id);
+                            else if (closestBeam) scene.toggleSelect(closestBeam->id);
+                        } else {
+                            if (closestElement) scene.selectElement(closestElement->id);
+                            else if (closestBeam) scene.selectBeam(closestBeam->id);
+                            else scene.deselectAll();
+                        }
                         if (!selectionBoxActive && inViewport) {
                             selectionBoxStartX = viewportX;
                             selectionBoxStartY = viewportY;
@@ -1711,56 +1957,9 @@ int main() {
                         bool overlaps = (rminX <= ar.rmaxX && rmaxX >= ar.rminX && rminY <= ar.rmaxY && rmaxY >= ar.rminY);
                         if (overlaps) scene.selectAnnotation(ar.id, true);
                     }
-                } else {
-                    // Single click in Select mode — check annotations first, then 3D raycast
-                    opticsketch::Annotation* clickedAnnSel = nullptr;
-                    for (const auto& ar : annScreenRects) {
-                        if (selectionBoxStartX >= ar.rminX && selectionBoxStartX <= ar.rmaxX &&
-                            selectionBoxStartY >= ar.rminY && selectionBoxStartY <= ar.rmaxY) {
-                            clickedAnnSel = scene.getAnnotation(ar.id);
-                            break;
-                        }
-                    }
-                    if (clickedAnnSel) {
-                        if (shiftPressed) scene.toggleSelect(clickedAnnSel->id);
-                        else scene.selectAnnotation(clickedAnnSel->id);
-                    } else {
-                        opticsketch::Raycast::Ray ray = opticsketch::Raycast::screenToRay(cam, selectionBoxStartX, selectionBoxStartY, vpWidth, vpHeight);
-                        float closestT = std::numeric_limits<float>::max();
-                        opticsketch::Element* closestElement = nullptr;
-                        for (const auto& elem : scene.getElements()) {
-                            if (!elem->visible) continue;
-                            glm::mat4 transform = elem->transform.getMatrix();
-                            float t;
-                            if (opticsketch::Raycast::intersectElement(ray, elem.get(), transform, t)) {
-                                if (t > 0.0f && t < closestT) {
-                                    closestT = t;
-                                    closestElement = elem.get();
-                                }
-                            }
-                        }
-                        opticsketch::Beam* closestBeam = nullptr;
-                        float beamPickThreshold = 0.3f;
-                        float bestBeamDist = beamPickThreshold * beamPickThreshold;
-                        for (const auto& beam : scene.getBeams()) {
-                            if (!beam->visible) continue;
-                            float tRay, tSeg;
-                            float sqDist = opticsketch::Raycast::rayToSegmentSqDist(ray, beam->start, beam->end, tRay, tSeg);
-                            if (sqDist < bestBeamDist && tRay > 0.0f) {
-                                bestBeamDist = sqDist;
-                                closestBeam = beam.get();
-                            }
-                        }
-                        if (shiftPressed) {
-                            if (closestElement) scene.toggleSelect(closestElement->id);
-                            else if (closestBeam) scene.toggleSelect(closestBeam->id);
-                        } else {
-                            if (closestElement) scene.selectElement(closestElement->id);
-                            else if (closestBeam) scene.selectBeam(closestBeam->id);
-                            else scene.deselectAll();
-                        }
-                    }
                 }
+                // Small-drag release (i.e. an actual click): selection was already applied
+                // on mouse-down — nothing to do here. Just clear the box flag.
                 selectionBoxActive = false;
             }
             // Apply manipulator drag with current-frame viewport coords (multi-select aware)
@@ -2282,7 +2481,9 @@ int main() {
                 }
             }
 
-            bool shouldDrag = isViewportHovered && ctrlPressed && !manipDrag.active &&
+            // Camera modifier: Ctrl (existing) or Alt (Maya/Blender convention).
+            bool cameraModifier = ctrlPressed || app.input.altPressed;
+            bool shouldDrag = isViewportHovered && cameraModifier && !manipDrag.active &&
                              (app.input.leftMouseDown || app.input.middleMouseDown || app.input.rightMouseDown);
             
             // Start drag: capture initial position
