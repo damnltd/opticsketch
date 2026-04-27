@@ -12,6 +12,8 @@
 #include <tinyfiledialogs.h>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+#include "stb_image.h"
 #include "ui/theme.h"
 #include "ui/library_panel.h"
 #include "ui/toolbox_panel.h"
@@ -360,6 +362,105 @@ int main() {
             viewport.getCamera().resetView();
         }
     };
+
+    // ---- Splash screen ----
+    // Show OpticSplash.png for ~2.5s before entering the main loop. Click or
+    // press any key to dismiss early. Falls through silently if the image
+    // can't be found, so an offline build still launches.
+    {
+        const char* splashPaths[] = {
+            "assets/OpticSplash.png",
+            "../assets/OpticSplash.png",
+            "../../assets/OpticSplash.png",
+            nullptr,
+        };
+        int splashW = 0, splashH = 0, splashChannels = 0;
+        unsigned char* splashPixels = nullptr;
+        for (int i = 0; splashPaths[i] && !splashPixels; ++i) {
+            splashPixels = stbi_load(splashPaths[i], &splashW, &splashH, &splashChannels, 4);
+        }
+        if (splashPixels) {
+            GLuint splashTex = 0;
+            glGenTextures(1, &splashTex);
+            glBindTexture(GL_TEXTURE_2D, splashTex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, splashW, splashH, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, splashPixels);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            stbi_image_free(splashPixels);
+
+            const auto splashStart = std::chrono::steady_clock::now();
+            const auto splashDuration = std::chrono::milliseconds(2500);
+            bool dismissed = false;
+
+            while (!glfwWindowShouldClose(window) && !dismissed) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now - splashStart >= splashDuration) break;
+
+                glfwPollEvents();
+
+                ImGui_ImplOpenGL3_NewFrame();
+                ImGui_ImplGlfw_NewFrame();
+                ImGui::NewFrame();
+
+                int fbW = 0, fbH = 0;
+                glfwGetFramebufferSize(window, &fbW, &fbH);
+
+                // Click or any key dismisses the splash.
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                    ImGui::IsAnyMouseDown() ||
+                    ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                    ImGui::IsKeyPressed(ImGuiKey_Space) ||
+                    ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+                    dismissed = true;
+                }
+
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2((float)fbW, (float)fbH));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(8, 10, 14, 255));
+                ImGui::Begin("##splash", nullptr,
+                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                    ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
+                    ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
+
+                // Letterbox-fit the image into the window while preserving aspect.
+                const float imgAspect = (splashH > 0) ? (float)splashW / (float)splashH : 1.0f;
+                const float winAspect = (fbH > 0) ? (float)fbW / (float)fbH : 1.0f;
+                float drawW, drawH;
+                if (winAspect > imgAspect) {
+                    drawH = (float)fbH * 0.85f;
+                    drawW = drawH * imgAspect;
+                } else {
+                    drawW = (float)fbW * 0.85f;
+                    drawH = drawW / imgAspect;
+                }
+                ImVec2 cursor((((float)fbW - drawW) * 0.5f), (((float)fbH - drawH) * 0.5f));
+                ImGui::SetCursorPos(cursor);
+                ImGui::Image((ImTextureID)(intptr_t)splashTex, ImVec2(drawW, drawH));
+
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(3);
+
+                ImGui::Render();
+                glViewport(0, 0, fbW, fbH);
+                glClearColor(0.03f, 0.04f, 0.055f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+                glfwSwapBuffers(window);
+            }
+
+            glDeleteTextures(1, &splashTex);
+        }
+    }
 
     // Main loop
     while (!glfwWindowShouldClose(window)) {
