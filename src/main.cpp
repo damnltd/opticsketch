@@ -455,6 +455,18 @@ int main() {
                 glClearColor(0.03f, 0.04f, 0.055f, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                 ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+                // Multi-viewport support — same dance as the main loop.
+                // Required because ImGuiConfigFlags_ViewportsEnable is set;
+                // skipping these calls leaves platform-window state half-built
+                // and segfaults on the first frame's cleanup.
+                if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+                    GLFWwindow* backup = glfwGetCurrentContext();
+                    ImGui::UpdatePlatformWindows();
+                    ImGui::RenderPlatformWindowsDefault();
+                    glfwMakeContextCurrent(backup);
+                }
+
                 glfwSwapBuffers(window);
             }
 
