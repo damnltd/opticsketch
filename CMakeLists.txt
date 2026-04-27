@@ -171,6 +171,45 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(tinyobjloader)
 
+# Lucide icon font + matching C++ header (toolbox icons).
+# Both are MIT-licensed; we download once at configure time and check the result
+# into the build tree (the TTF) / a generated include dir (the header).
+set(LUCIDE_TTF "${CMAKE_SOURCE_DIR}/assets/fonts/lucide.ttf")
+set(LUCIDE_HEADER_DIR "${CMAKE_BINARY_DIR}/_generated/icons")
+set(LUCIDE_HEADER "${LUCIDE_HEADER_DIR}/IconsLucide.h")
+
+if(NOT EXISTS "${LUCIDE_TTF}")
+    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/assets/fonts")
+    message(STATUS "Downloading lucide.ttf...")
+    file(DOWNLOAD
+        "https://cdn.jsdelivr.net/npm/lucide-static@latest/font/lucide.ttf"
+        "${LUCIDE_TTF}"
+        STATUS LUCIDE_TTF_STATUS
+        TLS_VERIFY ON
+    )
+    list(GET LUCIDE_TTF_STATUS 0 LUCIDE_TTF_CODE)
+    if(NOT LUCIDE_TTF_CODE EQUAL 0)
+        message(WARNING "Failed to download lucide.ttf (${LUCIDE_TTF_STATUS}); toolbox icons will fall back to plain glyphs.")
+        file(REMOVE "${LUCIDE_TTF}")
+    endif()
+endif()
+
+if(NOT EXISTS "${LUCIDE_HEADER}")
+    file(MAKE_DIRECTORY "${LUCIDE_HEADER_DIR}")
+    message(STATUS "Downloading IconsLucide.h...")
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/juliettef/IconFontCppHeaders/main/IconsLucide.h"
+        "${LUCIDE_HEADER}"
+        STATUS LUCIDE_HDR_STATUS
+        TLS_VERIFY ON
+    )
+    list(GET LUCIDE_HDR_STATUS 0 LUCIDE_HDR_CODE)
+    if(NOT LUCIDE_HDR_CODE EQUAL 0)
+        message(WARNING "Failed to download IconsLucide.h (${LUCIDE_HDR_STATUS}); toolbox icons will fall back to plain glyphs.")
+        file(REMOVE "${LUCIDE_HEADER}")
+    endif()
+endif()
+
 # Executable
 add_executable(${PROJECT_NAME}
     src/main.cpp
@@ -214,6 +253,7 @@ add_executable(${PROJECT_NAME}
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/assets
+    ${LUCIDE_HEADER_DIR}
     ${GLAD_INCLUDE_DIR}
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
@@ -246,4 +286,13 @@ endif()
 
 # Copy assets directory to build directory
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/assets DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+
+# Also copy the assets directory next to the executable so the runtime
+# `assets/fonts/lucide.ttf` lookup works when the user launches from
+# build/Release/ (the default Visual Studio output dir).
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/assets
+        $<TARGET_FILE_DIR:${PROJECT_NAME}>/assets
+)
 

@@ -2,6 +2,12 @@
 #include <imgui.h>
 #include <cstdio>
 #include <sys/stat.h>
+#if __has_include("IconsLucide.h")
+#  include "IconsLucide.h"
+#  define OPTSK_HAVE_LUCIDE 1
+#else
+#  define OPTSK_HAVE_LUCIDE 0
+#endif
 
 namespace opticsketch {
 
@@ -207,6 +213,36 @@ void SetupFonts() {
         }
     }
     
+    // Merge Lucide icon glyphs into the same atlas as the main font so
+    // `ICON_LC_*` strings render inline with regular text. We try a few
+    // candidate paths since cwd at launch isn't guaranteed.
+#if OPTSK_HAVE_LUCIDE
+    {
+        const char* iconPaths[] = {
+            "assets/fonts/lucide.ttf",
+            "../assets/fonts/lucide.ttf",
+            "../../assets/fonts/lucide.ttf",
+            nullptr
+        };
+        const char* foundIcon = nullptr;
+        for (int i = 0; iconPaths[i]; ++i) {
+            if (FileExists(iconPaths[i])) { foundIcon = iconPaths[i]; break; }
+        }
+        if (foundIcon) {
+            ImFontConfig iconConfig;
+            iconConfig.MergeMode = true;          // merge into the main font
+            iconConfig.PixelSnapH = true;
+            iconConfig.GlyphMinAdvanceX = fontSize; // monospace-ish so buttons line up
+            iconConfig.OversampleH = 2;
+            iconConfig.OversampleV = 2;
+            // Lucide glyphs sit in a Private Use Area; declare the range so
+            // ImGui rasterizes them.
+            static const ImWchar iconRanges[] = { ICON_MIN_LC, ICON_MAX_LC, 0 };
+            io.Fonts->AddFontFromFileTTF(foundIcon, fontSize, &iconConfig, iconRanges);
+        }
+    }
+#endif
+
     // Monospace font for values, code, part numbers
     // - JetBrains Mono or Source Code Pro
     ImFontConfig monoConfig;
