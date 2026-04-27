@@ -180,7 +180,7 @@ void ToolboxPanel::renderToolButtons() {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 4));
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     
-    auto drawToolButton = [&](const char* id, ToolMode mode, void (*drawIcon)(ImDrawList*, ImVec2, ImVec2)) {
+    auto drawToolButton = [&](const char* id, ToolMode mode, void (*drawIcon)(ImDrawList*, ImVec2, ImVec2), const char* tooltip) {
         bool active = (currentTool == mode);
         if (active) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
@@ -191,24 +191,34 @@ void ToolboxPanel::renderToolButtons() {
         if (active) {
             ImGui::PopStyleColor();
         }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tooltip);
+        }
         ImVec2 bmin = ImGui::GetItemRectMin();
         ImVec2 bmax = ImGui::GetItemRectMax();
         drawIcon(drawList, bmin, bmax);
     };
-    
-    drawToolButton("##ToolSelect", ToolMode::Select, drawSelectIcon);
+
+    drawToolButton("##ToolSelect", ToolMode::Select, drawSelectIcon,
+                   "Select (Q)\nClick objects in the viewport to select.\nDrag to box-select. Shift toggles selection.");
     ImGui::SameLine();
-    drawToolButton("##ToolMove", ToolMode::Move, drawMoveIcon);
+    drawToolButton("##ToolMove", ToolMode::Move, drawMoveIcon,
+                   "Move (W)\nDrag the gizmo handles to translate the selection.");
     ImGui::SameLine();
-    drawToolButton("##ToolRotate", ToolMode::Rotate, drawRotateIcon);
+    drawToolButton("##ToolRotate", ToolMode::Rotate, drawRotateIcon,
+                   "Rotate (E)\nDrag the rotation rings to rotate the selection.");
     ImGui::SameLine();
-    drawToolButton("##ToolScale", ToolMode::Scale, drawScaleIcon);
+    drawToolButton("##ToolScale", ToolMode::Scale, drawScaleIcon,
+                   "Scale (R)\nDrag the scale handles to resize the selection.");
     ImGui::SameLine();
-    drawToolButton("##ToolDrawBeam", ToolMode::DrawBeam, drawBeamIcon);
+    drawToolButton("##ToolDrawBeam", ToolMode::DrawBeam, drawBeamIcon,
+                   "Draw Beam (B)\nClick two points to draw a manual beam segment.");
     ImGui::SameLine();
-    drawToolButton("##ToolAnnotation", ToolMode::PlaceAnnotation, drawAnnotationIcon);
+    drawToolButton("##ToolAnnotation", ToolMode::PlaceAnnotation, drawAnnotationIcon,
+                   "Annotation (T)\nClick in the viewport to place a text annotation.");
     ImGui::SameLine();
-    drawToolButton("##ToolMeasure", ToolMode::Measure, drawMeasureIcon);
+    drawToolButton("##ToolMeasure", ToolMode::Measure, drawMeasureIcon,
+                   "Measure (M)\nClick two points to place a dimension line with distance.");
 
     ImGui::PopStyleVar(2);
 }

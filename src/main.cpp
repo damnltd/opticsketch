@@ -11,6 +11,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <tinyfiledialogs.h>
 #include <filesystem>
+#include <fstream>
 #include "ui/theme.h"
 #include "ui/library_panel.h"
 #include "ui/toolbox_panel.h"
@@ -34,6 +35,7 @@
 #include "optics/ray_tracer.h"
 #include "ui/style_editor_panel.h"
 #include "ui/shortcuts_panel.h"
+#include "ui/preferences_panel.h"
 #include "ui/template_panel.h"
 #include "ui/animation_export_panel.h"
 #include "templates/templates.h"
@@ -240,6 +242,7 @@ int main() {
     opticsketch::PropertiesPanel propertiesPanel;
     opticsketch::StyleEditorPanel styleEditorPanel;
     opticsketch::ShortcutsPanel shortcutsPanel;
+    opticsketch::PreferencesPanel preferencesPanel;
     opticsketch::TemplatePanel templatePanel;
     opticsketch::AnimationExportPanel animExportPanel;
 
@@ -278,6 +281,40 @@ int main() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;    // Enable docking
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;  // Multi-viewport (optional)
+
+    // First-run default docking layout. ImGui auto-loads imgui.ini on the first
+    // frame; if the user has no imgui.ini yet, write our curated default so the
+    // panels start docked instead of floating in a confusing pile.
+    {
+        namespace fs = std::filesystem;
+        if (!fs::exists("imgui.ini")) {
+            static const char* kDefaultImguiIni =
+                "[Window][WindowOverViewport_11111111]\n"
+                "Pos=0,21\nSize=1600,879\nCollapsed=0\n\n"
+                "[Window][Element Library]\n"
+                "Pos=0,666\nSize=1600,234\nCollapsed=0\nDockId=0x00000008,0\n\n"
+                "[Window][Toolbox]\n"
+                "Pos=0,21\nSize=1600,155\nCollapsed=0\nDockId=0x00000005,0\n\n"
+                "[Window][Outliner]\n"
+                "Pos=0,178\nSize=199,486\nCollapsed=0\nDockId=0x00000003,0\n\n"
+                "[Window][Properties]\n"
+                "Pos=1264,178\nSize=336,486\nCollapsed=0\nDockId=0x00000002,0\n\n"
+                "[Window][3D Viewport]\n"
+                "Pos=201,178\nSize=1061,486\nCollapsed=0\nDockId=0x00000001,0\n\n"
+                "[Docking][Data]\n"
+                "DockSpace         ID=0x08BD597D Window=0x1BBC0F80 Pos=49,104 Size=1600,879 Split=Y Selected=0xA7B63EB9\n"
+                "  DockNode        ID=0x00000007 Parent=0x08BD597D SizeRef=1920,800 Split=Y\n"
+                "    DockNode      ID=0x00000005 Parent=0x00000007 SizeRef=1920,155 Selected=0xB03B8DB7\n"
+                "    DockNode      ID=0x00000006 Parent=0x00000007 SizeRef=1920,643 Split=X\n"
+                "      DockNode    ID=0x00000003 Parent=0x00000006 SizeRef=199,1036 Selected=0x66BFF854\n"
+                "      DockNode    ID=0x00000004 Parent=0x00000006 SizeRef=1719,1036 Split=X\n"
+                "        DockNode  ID=0x00000001 Parent=0x00000004 SizeRef=1582,1036 CentralNode=1 Selected=0xA7B63EB9\n"
+                "        DockNode  ID=0x00000002 Parent=0x00000004 SizeRef=336,1036 Selected=0x8C72BEA8\n"
+                "  DockNode        ID=0x00000008 Parent=0x08BD597D SizeRef=1920,234 Selected=0xF243829C\n";
+            std::ofstream out("imgui.ini");
+            if (out) out << kDefaultImguiIni;
+        }
+    }
 
     // Setup Platform/Renderer backends — installs ImGui callbacks that chain to ours
     ImGui_ImplGlfw_InitForOpenGL(window, true);
@@ -927,9 +964,13 @@ int main() {
                         }
                     }
                 }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Preferences...")) {
+                    preferencesPanel.setVisible(true);
+                }
                 ImGui::EndMenu();
             }
-            
+
             // View menu
             if (ImGui::BeginMenu("View")) {
                 if (ImGui::MenuItem("2D Top-Down", nullptr, viewport.getCamera().mode == opticsketch::CameraMode::TopDown2D)) {
@@ -951,6 +992,23 @@ int main() {
                 ImGui::Separator();
                 ImGui::MenuItem("Show Labels", nullptr, &showViewportLabels);
                 ImGui::MenuItem("Show Grid Scale", nullptr, &showGridScale);
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Background")) {
+                    int bgIdx = (sceneStyle.bgMode == opticsketch::BackgroundMode::Gradient) ? 1 : 0;
+                    const char* bgModes[] = { "Solid", "Gradient" };
+                    if (ImGui::Combo("Mode##bg", &bgIdx, bgModes, 2)) {
+                        sceneStyle.bgMode = (bgIdx == 1) ? opticsketch::BackgroundMode::Gradient
+                                                         : opticsketch::BackgroundMode::Solid;
+                    }
+                    if (sceneStyle.bgMode == opticsketch::BackgroundMode::Solid) {
+                        ImGui::ColorEdit3("Color##bg", &sceneStyle.bgColor.x);
+                    } else {
+                        ImGui::ColorEdit3("Top##bg", &sceneStyle.bgGradientTop.x);
+                        ImGui::ColorEdit3("Bottom##bg", &sceneStyle.bgGradientBottom.x);
+                    }
+                    ImGui::TextDisabled("Full controls in Style Editor.");
+                    ImGui::EndMenu();
+                }
                 ImGui::Separator();
                 if (ImGui::BeginMenu("View Presets")) {
                     const auto& presets = scene.getViewPresets();
@@ -1024,6 +1082,9 @@ int main() {
                 }
                 if (ImGui::MenuItem("Templates", nullptr, templatePanel.isVisible())) {
                     templatePanel.setVisible(!templatePanel.isVisible());
+                }
+                if (ImGui::MenuItem("Preferences", nullptr, preferencesPanel.isVisible())) {
+                    preferencesPanel.setVisible(!preferencesPanel.isVisible());
                 }
                 ImGui::EndMenu();
             }
@@ -1177,6 +1238,7 @@ int main() {
 
         // Keyboard shortcuts panel
         shortcutsPanel.render(&shortcutMgr);
+        preferencesPanel.render(&sceneStyle);
 
         // Templates panel
         templatePanel.render(&scene, &undoStack, &projectPath, window);

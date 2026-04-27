@@ -1706,25 +1706,25 @@ opticsketch/
 - [ ] Collaboration features (shared projects)
 - [ ] Dark/light theme toggle
 
-### Phase 7: Alpha Feedback Resolution — IN PROGRESS
+### Phase 7: Alpha Feedback Resolution — COMPLETE (Batch 1)
 
 External alpha-tester reports are tracked in `ALPHA_FEEDBACK.md`. Each batch lists the original feedback alongside the resolution status; this section summarizes which items have landed.
 
 **Batch 1 (2026-04-27) — fixed:**
-- [x] Viewport click-select now resolves on mouse-down (was deferred to release and silently dropped on cursor jitter)
-- [x] Lens focal length is derived every frame from `(n, R1, R2)` via the lensmaker equation; the standalone editable field is gone
-- [x] Properties panel hides physically-meaningless optical fields per element type (no more IOR on apertures/mirrors/detectors)
+- [x] Viewport click-select resolves on mouse-down (was deferred to release and silently dropped on cursor jitter)
+- [x] Lens focal length derived every frame from `(n, R1, R2)` via the lensmaker equation; standalone editable field removed
+- [x] Properties panel hides physically-meaningless optical fields per element type (no IOR on apertures/mirrors/detectors)
 - [x] Lens gained inline Tint (color) and Transparency controls; Filter gained Transparency
 - [x] Camera auto-frames the scene after every mode switch — no more blank viewport going 2D → 3D
-- [x] Camera drag now accepts Alt as well as Ctrl (Maya/Blender muscle memory)
+- [x] Camera drag accepts Alt as well as Ctrl (Maya/Blender muscle memory)
+- [x] Preferences panel with global font-scale slider; reachable from Edit → Preferences and Window → Preferences
+- [x] Default first-run docking layout written on first launch
+- [x] Toolbox tools show multi-line tooltips on hover (name, hotkey, how-to)
+- [x] Beam-splitter wireframe shows the internal 45° diagonal plus an arrow on the input face
+- [x] View menu has a Background submenu (mode + color pickers) for quick access
 
-**Batch 1 — open:**
-- [ ] Preferences panel (global font scale, theme, snap defaults)
-- [ ] Default first-run docking layout baked into the binary
-- [ ] Toolbox tooltips on hover
-- [ ] Beam-splitter input-side indicator
-- [ ] Background-color control surfaced into the View menu / viewport header
-- [ ] 3D model fidelity pass (deferred — tester rated low priority)
+**Batch 1 — deferred:**
+- [ ] 3D model fidelity pass (tester rated this low priority)
 
 ---
 
